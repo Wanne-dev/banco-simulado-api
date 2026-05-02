@@ -1,94 +1,24 @@
 ﻿const axios = require('axios')
-const sqlite3 = require('sqlite3').verbose()
-const path = require('path')
-
-const dbPath = path.resolve(__dirname, '../../banco.db')
-const db = new sqlite3.Database(dbPath)
 
 let intervalId = null
 
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min
 
-const nombres = [
-  'Juan Perez', 'Maria Gomez', 'Carlos Lopez', 'Ana Martinez', 'Luis Rodriguez',
-  'Sofia Fernandez', 'Diego Sanchez', 'Valentina Ruiz', 'Andres Castro', 'Camila Herrera'
+// Usuarios fijos (no necesitas base de datos)
+const usuarios = [
+  { id: 1, nombre: 'Juan Pérez', email: 'juan@email.com', telefono: '3001234567' },
+  { id: 2, nombre: 'Ana Gómez', email: 'ana@email.com', telefono: '3012345678' },
+  { id: 3, nombre: 'Carlos López', email: 'carlos@email.com', telefono: '3023456789' },
+  { id: 4, nombre: 'María Rodríguez', email: 'maria@email.com', telefono: '3034567890' },
+  { id: 5, nombre: 'Luis Fernández', email: 'luis@email.com', telefono: '3045678901' }
 ]
-const telefonosBase = ['300', '301', '302', '303', '304', '305', '310', '311', '312', '313']
+
 const tipos = ['Compra', 'Transferencia', 'Pago Servicio', 'Retiro ATM']
-const ciudades = ['Bogota', 'Medellin', 'Cali', 'Barranquilla', 'Bucaramanga', 'Madrid', 'Miami', 'Buenos Aires']
+const ciudades = ['Bogotá', 'Medellín', 'Cali', 'Barranquilla', 'Madrid', 'Miami', 'Buenos Aires']
 const monedas = ['COP', 'USD', 'EUR']
 
-const getUsuarioActivoAleatorio = () => {
-  return new Promise((resolve, reject) => {
-    db.get("SELECT id_usuario, nombre_completo, email, telefono FROM usuarios WHERE estado = 'activo' ORDER BY RANDOM() LIMIT 1", (err, row) => {
-      if (err) reject(err)
-      resolve(row)
-    })
-  })
-}
-
-const getConteoUsuariosActivos = () => {
-  return new Promise((resolve, reject) => {
-    db.get("SELECT COUNT(*) as total FROM usuarios WHERE estado = 'activo'", (err, row) => {
-      if (err) reject(err)
-      resolve(row.total)
-    })
-  })
-}
-
-const crearNuevoUsuario = () => {
-  return new Promise((resolve, reject) => {
-    const nombre = nombres[random(0, nombres.length - 1)]
-    const email = `${nombre.toLowerCase().replace(/ /g, '.')}.${random(100, 999)}@email.com`
-    const telefono = `${telefonosBase[random(0, telefonosBase.length - 1)]}${random(1000000, 9999999)}`
-    
-    db.run("INSERT INTO usuarios (nombre_completo, email, telefono, estado) VALUES (?, ?, ?, 'activo')", [nombre, email, telefono], function(err) {
-      if (err) reject(err)
-      resolve(this.lastID)
-    })
-  })
-}
-
-const inactivarUsuario = (id_usuario) => {
-  return new Promise((resolve, reject) => {
-    db.run("UPDATE usuarios SET estado = 'inactivo' WHERE id_usuario = ?", [id_usuario], (err) => {
-      if (err) reject(err)
-      resolve()
-    })
-  })
-}
-
-const gestionarUsuarios = async () => {
-  const total = await getConteoUsuariosActivos()
-  
-  if (total < 200) {
-    const crear = random(1, 10)
-    console.log(`Usuarios activos: ${total}. Creando ${crear} nuevos...`)
-    for (let i = 0; i < crear; i++) {
-      await crearNuevoUsuario()
-    }
-  } else if (total > 1500) {
-    const inactivar = random(1, 20)
-    console.log(`Usuarios activos: ${total}. Inactivando ${inactivar}...`)
-    for (let i = 0; i < inactivar; i++) {
-      const usuariosViejos = await new Promise((resolve) => {
-        db.all("SELECT id_usuario FROM usuarios WHERE estado = 'activo' ORDER BY fecha_registro ASC LIMIT 1", (err, rows) => {
-          resolve(rows)
-        })
-      })
-      if (usuariosViejos.length > 0) {
-        await inactivarUsuario(usuariosViejos[0].id_usuario)
-      }
-    }
-  }
-}
-
 const generarUnaTransaccion = async () => {
-  await gestionarUsuarios()
-  
-  const usuario = await getUsuarioActivoAleatorio()
-  if (!usuario) return
-
+  const usuario = usuarios[random(0, usuarios.length - 1)]
   const tipo = tipos[random(0, tipos.length - 1)]
   const ciudad = ciudades[random(0, ciudades.length - 1)]
   const pais = (ciudad === 'Madrid' ? 'España' : (ciudad === 'Miami' ? 'EE.UU.' : (ciudad === 'Buenos Aires' ? 'Argentina' : 'Colombia')))
@@ -100,8 +30,8 @@ const generarUnaTransaccion = async () => {
   const cuentaDestino = String(random(10000000, 99999999))
 
   const transaccion = {
-    id_cliente: usuario.id_usuario,
-    nombre_completo: usuario.nombre_completo,
+    id_cliente: usuario.id,
+    nombre_completo: usuario.nombre,
     email: usuario.email,
     telefono: usuario.telefono,
     pais: pais,
@@ -109,25 +39,29 @@ const generarUnaTransaccion = async () => {
     tipo_transaccion: tipo,
     monto: Math.round(monto),
     moneda: moneda,
-    cuenta_destino: cuentaDestino
+    cuenta_destino: cuentaDestino,
+    timestamp: new Date().toISOString()
   }
 
-  console.log(`[${new Date().toLocaleTimeString()}] ${usuario.nombre_completo} - ${tipo} - ${Math.round(monto).toLocaleString()} ${moneda} - ${ciudad}, ${pais}`)
+  console.log(`[${new Date().toLocaleTimeString()}] ${usuario.nombre} - ${tipo} - ${Math.round(monto).toLocaleString()} ${moneda} - ${ciudad}`)
 
   try {
-    await axios.post(`${process.env.TRIDA_API_URL}/api/transacciones`, transaccion, {
-      headers: { 'Content-Type': 'application/json' }
+    const url = process.env.TRIDA_API_URL || 'http://localhost:3000'
+    await axios.post(`${url}/api/transacciones`, transaccion, {
+      headers: { 
+        'Content-Type': 'application/json',
+        'x-api-key': 'sk_live_mi_clave_super_secreta'
+      }
     })
+    console.log(`   ✅ Enviada a TriDa`)
   } catch (error) {
-    if (error.response?.status !== 404) {
-      console.log(`Error: ${error.message}`)
-    }
+    console.log(`   ❌ Error: ${error.message}`)
   }
 }
 
 const iniciarGenerador = () => {
   if (intervalId) clearInterval(intervalId)
-  console.log('Generador iniciado (cada 45 segundos)')
+  console.log('🚀 Generador iniciado (cada 45 segundos)')
   setTimeout(() => {
     generarUnaTransaccion()
     intervalId = setInterval(generarUnaTransaccion, 45000)
